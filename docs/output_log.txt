@@ -1,0 +1,79 @@
+﻿===== Bazar.com - Output Log =====
+Test Date: November 15, 2026
+
+Test 1: Search for books
+Input: distributed systems
+Method: Client
+
+Search Results:
+1: How to get a good grade in DOS in 40 minutes a day
+2: RPCs for Noobs
+
+Result: Passed
+
+--------------------------------------------------
+
+Test 2: View book information
+Input: Book ID 2
+Method: Client
+
+Book Information:
+Title: RPCs for Noobs
+Price: $65.0
+Quantity: 1
+
+Result: Passed
+
+--------------------------------------------------
+
+Test 3: Purchase a book
+Input: Book ID 2
+Method: Client
+
+bought book RPCs for Noobs
+
+Result: Passed
+
+Stock Verification:
+Quantity before purchase: 1
+Quantity after purchase: 0
+
+Result: Passed
+
+--------------------------------------------------
+
+Test 4: Purchase an out-of-stock book
+Input: Book ID 2
+Method: Frontend API
+
+Response:
+{"error":"Book is out of stock"}
+
+HTTP Status: 400 Bad Request
+
+Result: Passed - Purchase correctly rejected.
+
+--------------------------------------------------
+
+Test 5: Concurrent Purchase Requests
+Initial stock: 1 copy
+Number of simultaneous requests: 2
+
+Results:
+Request 1: bought book RPCs for Noobs
+Request 2: Purchase failed with HTTP 400 Bad Request.
+
+Final stock quantity: 0
+Only one new order was recorded.
+
+Result: Passed - Only one request successfully purchased the last copy.
+
+--------------------------------------------------
+
+Test 6: Data Persistence
+Catalog and Order databases were checked after restarting
+the Docker containers.
+
+Result: Passed - Previously saved data remained available.
+
+===== End of Output Log =====
