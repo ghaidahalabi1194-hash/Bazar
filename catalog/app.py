@@ -1,26 +1,41 @@
+
 import os
 from threading import Lock
 from replication import forward_to_primary, replicate_book
 from flask import Flask, jsonify, request
-from catalog_service import search_books, get_book_info, update_book, reserve_book, release_book
+from catalog_service import (
+    search_books,
+    get_book_info,
+    update_book,
+    reserve_book,
+    release_book
+)
 from database import init_db
+
+# Lab 2: Cache invalidation functions
+from cache_client import (
+    invalidate_cache,
+    complete_cache_invalidation
+)
 
 app = Flask(__name__)
 init_db()
 
-# Lab 2: Replica configuration using environment variables
+
+# Replica configuration
 CATALOG_PORT = int(os.getenv("CATALOG_PORT", "5001"))
 REPLICA_ID = os.getenv("REPLICA_ID", "catalog1")
 REPLICA_ROLE = os.getenv("REPLICA_ROLE", "primary")
 
-# Lab 2: Serialize concurrent write operations
+
+# Serialize concurrent write operations
 WRITE_LOCK = Lock()
 
-# Track books with failed synchronization
+# Track books requiring recovery
 UNSYNCED_BOOKS = set()
 
 
-# Lab 2: Synchronize the updated book with the backup
+# Synchronize the updated book with the backup
 def synchronize_book(item_number):
     book = get_book_info(item_number)
 
@@ -32,6 +47,40 @@ def synchronize_book(item_number):
         book["price"],
         book["quantity"]
     )
+
+
+# Lab 2: Invalidate the cache before writing
+def begin_write(item_number):
+
+    if not invalidate_cache(item_number):
+        UNSYNCED_BOOKS.add(item_number)
+        return False
+
+    return True
+
+
+# Lab 2: Synchronize replicas and unblock lookups
+def finish_write(item_number):
+
+    # Synchronize the backup database
+    if not synchronize_book(item_number):
+        UNSYNCED_BOOKS.add(item_number)
+
+        return {
+            "error": "Replication failed"
+        }, 503
+
+    # Notify Frontend that synchronization is complete
+    if not complete_cache_invalidation(item_number):
+        UNSYNCED_BOOKS.add(item_number)
+
+        return {
+            "error": "Cache completion failed"
+        }, 503
+
+    UNSYNCED_BOOKS.discard(item_number)
+
+    return None
 
 
 # Identify the running Catalog replica
@@ -55,6 +104,7 @@ def search(topic):
 # Get information about a specific book
 @app.route("/info/<int:item_number>", methods=["GET"])
 def info(item_number):
+
     book = get_book_info(item_number)
 
     if book is None:
@@ -66,9 +116,10 @@ def info(item_number):
 # Update a book's price or stock quantity
 @app.route("/update/<int:item_number>", methods=["PUT"])
 def update(item_number):
+
     data = request.get_json(silent=True)
 
-    # Lab 2: Forward write requests to the primary
+    # Forward write requests to the primary
     if REPLICA_ROLE == "backup":
         result, status = forward_to_primary(
             "PUT",
@@ -97,7 +148,6 @@ def update(item_number):
     ):
         return jsonify({"error": "Invalid quantity"}), 400
 
-        # Lab 2: Protect the update and replication process
     with WRITE_LOCK:
 
         if item_number in UNSYNCED_BOOKS:
@@ -105,27 +155,32 @@ def update(item_number):
                 "error": "Book requires synchronization"
             }), 503
 
+        # Check that the book exists
+        if get_book_info(item_number) is None:
+            return jsonify({"error": "Book not found"}), 404
+
+        # Invalidate BEFORE modifying the database
+        if not begin_write(item_number):
+            return jsonify({
+                "error": "Cache invalidation failed"
+            }), 503
+
         success = update_book(item_number, price, quantity)
 
         if not success:
-            return jsonify({"error": "Book not found"}), 404
-
-        # Synchronize the backup replica
-        if not synchronize_book(item_number):
             UNSYNCED_BOOKS.add(item_number)
+            return jsonify({"error": "Book update failed"}), 503
 
-            return jsonify({
-                "error": "Replication failed"
-            }), 503
+        # Synchronize and complete invalidation
+        error = finish_write(item_number)
+
+        if error is not None:
+            result, status = error
+            return jsonify(result), status
 
         return jsonify({
             "message": "Book updated successfully"
         }), 200
-
-    
-        
-
-    
 
 
 # Reserve one copy of a book for purchase
@@ -140,7 +195,6 @@ def reserve(item_number):
         )
         return jsonify(result), status
 
-    # Protect reservation and replication
     with WRITE_LOCK:
 
         if item_number in UNSYNCED_BOOKS:
@@ -148,20 +202,32 @@ def reserve(item_number):
                 "error": "Book requires synchronization"
             }), 503
 
-        success = reserve_book(item_number)
+        book = get_book_info(item_number)
 
-        if not success:
+        # Check stock before invalidation
+        if book is None or book["quantity"] <= 0:
             return jsonify({
                 "error": "Book not found or out of stock"
             }), 409
 
-        # Synchronize the backup
-        if not synchronize_book(item_number):
-            UNSYNCED_BOOKS.add(item_number)
-
+        # Invalidate BEFORE decreasing stock
+        if not begin_write(item_number):
             return jsonify({
-                "error": "Replication failed"
+                "error": "Cache invalidation failed"
             }), 503
+
+        success = reserve_book(item_number)
+
+        if not success:
+            UNSYNCED_BOOKS.add(item_number)
+            return jsonify({"error": "Reservation failed"}), 503
+
+        # Synchronize and complete invalidation
+        error = finish_write(item_number)
+
+        if error is not None:
+            result, status = error
+            return jsonify(result), status
 
         return jsonify({
             "message": "Book reserved successfully"
@@ -180,7 +246,6 @@ def release(item_number):
         )
         return jsonify(result), status
 
-    # Protect stock restoration and replication
     with WRITE_LOCK:
 
         if item_number in UNSYNCED_BOOKS:
@@ -188,30 +253,37 @@ def release(item_number):
                 "error": "Book requires synchronization"
             }), 503
 
+        if get_book_info(item_number) is None:
+            return jsonify({"error": "Book not found"}), 404
+
+        # Invalidate BEFORE restoring stock
+        if not begin_write(item_number):
+            return jsonify({
+                "error": "Cache invalidation failed"
+            }), 503
+
         success = release_book(item_number)
 
         if not success:
-            return jsonify({
-                "error": "Book not found"
-            }), 404
-
-        # Synchronize the backup
-        if not synchronize_book(item_number):
             UNSYNCED_BOOKS.add(item_number)
+            return jsonify({"error": "Stock restoration failed"}), 503
 
-            return jsonify({
-                "error": "Replication failed"
-            }), 503
+        # Synchronize and complete invalidation
+        error = finish_write(item_number)
+
+        if error is not None:
+            result, status = error
+            return jsonify(result), status
 
         return jsonify({
             "message": "Book stock restored successfully"
         }), 200
 
-# Lab 2: Internal endpoint for receiving replicated book updates
+
+# Internal endpoint for receiving replicated updates
 @app.route("/replicate/<int:item_number>", methods=["PUT"])
 def replicate(item_number):
 
-    # Only the backup should receive replication requests
     if REPLICA_ROLE != "backup":
         return jsonify({"error": "Not a backup replica"}), 403
 
@@ -223,7 +295,7 @@ def replicate(item_number):
     price = data.get("price")
     quantity = data.get("quantity")
 
-    # Validate the received values
+    # Validate replication data
     if (
         isinstance(price, bool)
         or not isinstance(price, (int, float))
@@ -233,17 +305,25 @@ def replicate(item_number):
     ):
         return jsonify({"error": "Invalid replication data"}), 400
 
-    # Apply the received values to the local database
+    # Ensure cache invalidation before the backup writes
+    if not invalidate_cache(item_number):
+        return jsonify({
+            "error": "Cache invalidation failed"
+        }), 503
+
+    # Apply the received values locally
     success = update_book(item_number, price, quantity)
 
     if not success:
         return jsonify({"error": "Book not found"}), 404
 
+    # Only the primary completes invalidation
     return jsonify({
         "message": "Book replicated successfully"
     }), 200
 
-# Lab 2: Recover a book after failed replication
+
+# Recover a book after failed replication
 @app.route("/recover/<int:item_number>", methods=["POST"])
 def recover(item_number):
 
@@ -259,18 +339,24 @@ def recover(item_number):
                 "error": "Book not found"
             }), 404
 
-        if not synchronize_book(item_number):
-            UNSYNCED_BOOKS.add(item_number)
+        # Invalidate before recovery
+        if not begin_write(item_number):
             return jsonify({
-                "error": "Recovery failed"
+                "error": "Cache invalidation failed"
             }), 503
 
-        UNSYNCED_BOOKS.discard(item_number)
+        # Synchronize and complete invalidation
+        error = finish_write(item_number)
+
+        if error is not None:
+            result, status = error
+            return jsonify(result), status
 
         return jsonify({
             "message": "Book synchronized successfully"
         }), 200
-    
-# Lab 2: Run the server on its configured port
+
+
+# Run the configured Catalog replica
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=CATALOG_PORT, debug=False)

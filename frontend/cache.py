@@ -1,32 +1,72 @@
+
 from threading import Lock
 
 
-# Store book information in memory
+# Store cached book information
 cache = {}
 
-# Protect the cache from concurrent requests
+# Books currently being updated
+blocked_books = set()
+
+# Track invalidation versions for each book
+versions = {}
+
+# Protect shared cache data
 CACHE_LOCK = Lock()
 
 
-# Retrieve a book from the cache
+# Check the cache and capture the current version
 def get_cached_book(item_number):
     with CACHE_LOCK:
-        return cache.get(item_number)
+
+        version = versions.get(item_number, 0)
+
+        if item_number in blocked_books:
+            return None, version, True
+
+        return cache.get(item_number), version, False
 
 
-# Store a book in the cache
-def cache_book(item_number, book):
+# Accept a lookup result only if it is still valid
+def cache_book(item_number, book, version):
     with CACHE_LOCK:
+
+        if item_number in blocked_books:
+            return False
+
+        if versions.get(item_number, 0) != version:
+            return False
+
         cache[item_number] = book
 
+        return True
 
-# Remove a book from the cache
+
+# Invalidate a book before a database write
 def invalidate_book(item_number):
     with CACHE_LOCK:
+
+        blocked_books.add(item_number)
+
         cache.pop(item_number, None)
+
+        versions[item_number] = (
+            versions.get(item_number, 0) + 1
+        )
+
+
+# Allow lookups after successful synchronization
+def complete_invalidation(item_number):
+    with CACHE_LOCK:
+
+        blocked_books.discard(item_number)
 
 
 # Remove all cached books
 def clear_cache():
     with CACHE_LOCK:
+
         cache.clear()
+
+        for item_number in versions:
+            versions[item_number] += 1
