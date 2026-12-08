@@ -4,27 +4,29 @@ import requests
 from threading import Lock
 from flask import Flask, jsonify
 
+# Lab 2: Import cache functions
+from cache import get_cached_book, cache_book
+
 app = Flask(__name__)
 
 
-# Lab 2: Catalog replica addresses
+# Catalog replica addresses
 CATALOG_URLS = [
     os.getenv("CATALOG_URL", "http://127.0.0.1:5001"),
     os.getenv("CATALOG_BACKUP_URL", "http://127.0.0.1:5003")
 ]
 
-# Lab 2: Order replica addresses
+# Order replica addresses
 ORDER_URLS = [
     os.getenv("ORDER_URL", "http://127.0.0.1:5002"),
     os.getenv("ORDER_REPLICA_URL", "http://127.0.0.1:5004")
 ]
 
 
-# Lab 2: Round-robin counters
+# Round-robin counters
 catalog_index = 0
 order_index = 0
 
-# Protect counters from concurrent requests
 CATALOG_LOCK = Lock()
 ORDER_LOCK = Lock()
 
@@ -86,10 +88,23 @@ def search(topic):
         }), 503
 
 
-# Get information about a specific book
+# Get book information using the in-memory cache
 @app.route("/info/<int:item_number>", methods=["GET"])
 def info(item_number):
 
+    # Step 1: Check the cache
+    cached_book = get_cached_book(item_number)
+
+    if cached_book is not None:
+
+        print(f"CACHE HIT: Book {item_number}")
+
+        return jsonify(cached_book), 200
+
+    # Step 2: Cache miss
+    print(f"CACHE MISS: Book {item_number}")
+
+    # Step 3: Select a Catalog replica
     catalog_url = get_next_catalog()
 
     print(f"Info request forwarded to {catalog_url}")
@@ -100,7 +115,17 @@ def info(item_number):
             timeout=5
         )
 
-        return jsonify(response.json()), response.status_code
+        book = response.json()
+
+        # Step 4: Cache successful results only
+        if response.status_code == 200:
+
+            cache_book(item_number, book)
+
+            print(f"Book {item_number} stored in cache")
+
+        # Step 5: Return the result
+        return jsonify(book), response.status_code
 
     except requests.RequestException:
         return jsonify({
