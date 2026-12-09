@@ -77,3 +77,90 @@ the Docker containers.
 Result: Passed - Previously saved data remained available.
 
 ===== End of Output Log =====
+
+==================================================
+Additional Tests - December 9, 2026
+==================================================
+
+Test 7: Order Replication
+A purchase was processed through the primary Order server.
+The same logical order was verified in both Order databases
+using its unique order_id.
+
+Result: Passed.
+
+--------------------------------------------------
+
+Test 8: Order Backup Failure and Recovery
+The Order backup server was stopped temporarily.
+A purchase request returned HTTP 503 because replication
+was unavailable, while the order remained saved in the
+primary database.
+
+After restarting the backup, the same request was retried
+using the same idempotency key.
+
+Result: Passed - The existing order was synchronized
+without reserving stock or creating a duplicate order.
+
+--------------------------------------------------
+
+Test 9: Concurrent Purchase Requests
+Two requests using different idempotency keys were sent
+concurrently. Both purchases succeeded and were replicated.
+
+A second test used the same idempotency key for concurrent
+requests. Only one purchase was processed and stock was
+reserved once.
+
+Reusing an idempotency key for a different book returned
+HTTP 409 Conflict.
+
+Result: Passed.
+
+--------------------------------------------------
+
+Test 10: Purchase Performance Evaluation
+Book ID: 5
+Number of purchase requests: 30
+Successful requests: 30
+Failed requests: 0
+
+Average response time: 114.81 ms
+Median response time: 95.45 ms
+Minimum response time: 66.31 ms
+Maximum response time: 427.23 ms
+
+All requests returned HTTP 200.
+Both Order databases contained the 30 corresponding orders.
+Catalog stock was restored to its original quantity after testing.
+
+Result: Passed.
+
+--------------------------------------------------
+
+Test 11: Cache Consistency
+Book ID: 1
+Original price: 40
+Temporary updated price: 41
+
+The Frontend cache was populated before the Catalog update.
+After updating the price through Catalog 1, the Frontend
+returned the new price. Both Catalog replicas also returned
+the updated value.
+
+The original price was then restored to 40.
+The quantity remained unchanged at 3.
+
+Result: Passed - No stale cached value was returned,
+and both Catalog replicas remained synchronized.
+
+--------------------------------------------------
+
+Additional test results are documented in:
+- performance_results.csv
+- performance_comparison.png
+- purchase_performance_results.csv
+- purchase_performance_comparison.png
+
+===== End of Additional Tests =====

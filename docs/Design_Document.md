@@ -2,202 +2,244 @@
 
 ## 1. Introduction
 
-Bazar.com is a simple online bookstore developed for the Distributed and Operating Systems course. The project demonstrates how a system can be divided into multiple independent services that communicate over a network.
+Bazar.com is a distributed online bookstore system developed as part of the Distributed Operating Systems course.
 
-Users can search for books by topic, view book information, and purchase available books. The system consists of three main services: Frontend, Catalog, and Order. Each service has a specific responsibility, and they communicate using HTTP REST APIs and JSON.
-
-We used Python and Flask to develop the services, SQLite for data storage, and Docker Compose to run the services in separate containers.
-
-### 1.1 Project Objectives
-
-The main objectives of this project are:
-
-- Allow users to search for books by topic.
-- Display book information, including price and available quantity.
-- Allow users to purchase books that are in stock.
-- Update the available quantity after a successful purchase.
-- Store book information and order records persistently.
-- Run each service in a separate Docker container.
-- Demonstrate communication and coordination between distributed services.
+The system allows users to browse books, view book information, and purchase books. It uses distributed services and replicated databases to improve availability, consistency, and fault tolerance.
 
 ## 2. System Architecture
 
-Bazar.com follows a microservices architecture consisting of three services. Each service handles a separate part of the bookstore functionality. This separation makes the system easier to organize, maintain, and extend.
+The system consists of five Docker services:
 
-### 2.1 Frontend Service
+- **Frontend Server:** Handles user requests and communicates with the Catalog and Order services.
+- **Catalog Server 1:** Primary Catalog replica that handles catalog updates.
+- **Catalog Server 2:** Backup Catalog replica that receives replicated updates.
+- **Order Server 1:** Primary Order replica that processes purchases.
+- **Order Server 2:** Backup Order replica that receives replicated orders.
 
-The Frontend Service acts as the main entry point for the client. It receives user requests and forwards them to the appropriate service.
+### Service Ports
 
-It provides three main operations:
+| Service | Port |
+|---|---:|
+| Frontend | 5000 |
+| Catalog Server 1 | 5001 |
+| Order Server 1 | 5002 |
+| Catalog Server 2 | 5003 |
+| Order Server 2 | 5004 |
 
-- Search for books by topic.
-- Retrieve information about a specific book.
-- Forward purchase requests to the Order Service.
+Each replica uses its own database volume to maintain independent persistent data.
 
-The Frontend does not manage book data or store orders. Its main responsibility is handling client requests and communicating with the other services.
+## 3. Catalog Replication
 
-### 2.2 Catalog Service
+The Catalog service uses a primary-backup replication model.
 
-The Catalog Service manages the bookstore's book information. It stores each book's ID, title, topic, price, and available quantity in an SQLite database.
+- Catalog Server 1 acts as the primary replica.
+- Catalog Server 2 acts as the backup replica.
+- Write operations are handled by the primary replica.
+- The primary invalidates the relevant Frontend cache entry before updating catalog data.
+- After the update, the primary replicates the change to the backup.
+- Once replication is completed, the Frontend cache invalidation process is completed.
+- If the backup receives a write request, it forwards the request to the primary.
 
-Its responsibilities include searching for books, retrieving book information, updating prices and quantities, and reserving or releasing book copies.
+This design keeps the catalog replicas synchronized and helps prevent stale cached information from being returned.
 
-When a purchase is requested, the Catalog Service checks and updates the available stock.
+## 4. Frontend Caching and Load Balancing
 
-### 2.3 Order Service
+The Frontend communicates with the available Catalog and Order replicas.
 
-The Order Service handles the purchase process. When it receives a purchase request, it communicates with the Catalog Service to retrieve book information and check availability.
+It uses round-robin selection to distribute requests between the configured replicas.
 
-If the book is available, the Order Service requests a stock reservation from the Catalog Service. After the reservation succeeds, it records the order in its own SQLite database.
+The Frontend also implements an LRU cache for read operations.
 
-If saving the order fails, the service attempts to release the reserved copy to restore the stock.
+- Frequently accessed book information can be served from the cache.
+- Cache entries are invalidated when catalog data changes.
+- The cache uses invalidation protection to prevent stale data from being returned during updates.
+- Caching is applied to read operations, not purchase operations.
 
-## 3. Communication and APIs
+## 5. Order Replication
 
-The services communicate through HTTP REST APIs, using JSON for request and response data.
+The Order service uses a primary-backup replication model.
 
-The client runs on the host machine and sends requests to the Frontend Service. The Frontend then forwards each request to either the Catalog Service or the Order Service.
+- Order Server 1 is the primary replica.
+- Order Server 2 is the backup replica.
+- Purchases received by Order Server 2 are forwarded to Order Server 1.
+- The primary communicates with the Catalog primary to reserve the requested book quantity.
+- After a successful purchase, the primary stores the order in its database.
+- The primary then replicates the order to the backup replica.
 
-### 3.1 Available API Endpoints
+Each Order replica maintains its own database.
 
-| Service | Method | Endpoint | Description |
-|---|---|---|---|
-| Frontend | GET | `/search/<topic>` | Search for books |
-| Frontend | GET | `/info/<id>` | Retrieve book information |
-| Frontend | POST | `/purchase/<id>` | Request a book purchase |
-| Catalog | GET | `/search/<topic>` | Return matching books |
-| Catalog | GET | `/info/<id>` | Return book information |
-| Catalog | PUT | `/update/<id>` | Update book price or quantity |
-| Catalog | POST | `/reserve/<id>` | Reserve one book copy |
-| Catalog | POST | `/release/<id>` | Release a reserved copy |
-| Order | POST | `/purchase/<id>` | Process a purchase |
+### Idempotency
 
-### 3.2 Purchase Process
+The system uses an Idempotency-Key for purchase requests.
 
-The purchase process involves communication between all three services:
+This prevents duplicate processing when a client retries a request.
 
-1. The client sends a purchase request to the Frontend Service.
-2. The Frontend forwards the request to the Order Service.
-3. The Order Service requests the book information from the Catalog Service.
-4. The Order Service checks whether the book is available.
-5. If the book is available, the Order Service requests the reservation of one copy.
-6. The Catalog Service decreases the quantity only if at least one copy is available.
-7. After a successful reservation, the Order Service saves the purchase in its database.
-8. The system returns a success or failure message to the client.
+The same key ensures that a repeated request does not create another order or reduce the book quantity more than once.
 
-If the book is unavailable, the purchase is rejected. If saving the order fails after reserving the book, the Order Service attempts to restore the reserved quantity.
+## 6. Fault Tolerance and Recovery
 
-## 4. Data Persistence
+The system handles temporary failures of the backup Order replica.
 
-We used SQLite because it is lightweight and does not require a separate database server.
+When Order Server 2 is unavailable:
 
-The project uses two separate databases:
+- Order Server 1 can process and save the purchase.
+- The system reports that replication is pending.
+- The request can return HTTP 503 to indicate that replication has not completed.
+- After Order Server 2 becomes available again, the client can retry using the same Idempotency-Key.
+- The primary synchronizes the pending order with the backup.
+- The retry does not create a duplicate order or reduce the catalog quantity again.
 
-- **Catalog Database:** Stores book IDs, titles, topics, prices, and available quantities.
-- **Order Database:** Stores completed order records, including the book ID, title, price, and order date.
+This behavior was tested by stopping the backup Order container, submitting a purchase, restarting the backup, and retrying the same request.
 
-Keeping separate databases allows each service to manage its own data.
+## 7. Concurrent Purchase Handling
 
-We also used Docker named volumes to preserve database files when containers are stopped or removed. This allows the stored information to remain available when the services are started again.
+The system was tested with simultaneous purchase requests sent through the two Order replicas.
 
-## 5. Docker Deployment
+Both requests were processed successfully without overselling.
 
-Docker is used to run each service in a separate Linux container. Docker Compose manages the containers and their communication.
+During the test, the available quantity changed from 7 to 5, and both orders were stored in both Order databases.
 
-The services use the following ports:
+This confirms that the system handled concurrent purchases while maintaining order replication and stock consistency.
 
-- Catalog Service: `5001`
-- Order Service: `5002`
-- Frontend Service: `5000`
+## 8. Docker Deployment
 
-The services communicate using their Docker Compose service names. For example, the Order Service connects to the Catalog Service through `http://catalog:5001`.
+The system is deployed using Docker Compose.
 
-The client runs directly on the host machine and sends requests to the Frontend Service through `http://localhost:5000`.
+It includes five services:
 
-To build and start the services, we use:
+- Frontend
+- Catalog Server 1
+- Catalog Server 2
+- Order Server 1
+- Order Server 2
 
-`docker compose up --build`
+Separate Docker volumes are used for the databases of each replica to preserve data independently.
 
-The client is started separately using:
+The services communicate using their Docker service names and internal ports.
 
-`python client/client.py`
+### Running the System
 
-## 6. Testing and Results
+From the project root directory, start all services using:
 
-We tested the main functions of the system to verify that the services communicate correctly and that book and order data are handled as expected.
+```bash
+docker compose up -d --build
+```
 
-The tests included:
+Check the service status using:
 
-- **Book Search:** Searching for books using a topic and displaying the matching results.
-- **Book Information:** Retrieving a book's title, price, and available quantity.
-- **Book Update:** Updating the price and quantity through the Catalog Service.
-- **Successful Purchase:** Purchasing an available book and displaying the confirmation message, such as `bought book RPCs for Noobs`.
-- **Out-of-Stock Purchase:** Setting the available quantity to zero and verifying that the purchase is rejected.
-- **Data Persistence:** Restarting the Docker services and checking that catalog and order records remain stored.
-- **Concurrent Purchase Test:** Setting the quantity of a book to one and sending two purchase requests at nearly the same time. One request succeeded, while the other was rejected. The final quantity was zero, and only one new order was recorded.
+```bash
+docker compose ps
+```
 
-These tests demonstrated that the main bookstore operations work correctly, including handling two simultaneous purchase requests for the last available copy.
-
-## 7. Design Decisions and Limitations
-
-### 7.1 Design Decisions and Trade-offs
-
-We chose a microservices architecture instead of building the system as one application. This separates responsibilities and allows each service to be developed and maintained independently. However, it also requires communication between services, which introduces network-related failures.
-
-We chose Flask because it is lightweight and provides a simple way to implement REST APIs. SQLite was selected because it is easy to configure and suitable for a small course project. However, SQLite is not intended to handle large-scale production workloads.
-
-We also used separate databases for Catalog and Order so that each service manages its own data. The trade-off is that a purchase involves more than one service and database, so the system needs to handle cases where one operation succeeds and another fails.
-
-### 7.2 Limitations and Known Failure Cases
-
-The current version has some limitations:
-
-- It does not include user accounts or login functionality.
-- It does not provide an online payment system.
-- Book search requires an exact topic match, ignoring letter case.
-- If the Catalog Service is unavailable, book information and purchase operations cannot be completed.
-- If saving an order fails, the system attempts to release the reserved copy. However, if the release request also fails, the stock may remain reserved.
-- The project uses SQLite and a simple deployment setup intended for course requirements rather than production use.
-
-### 7.3 Future Improvements
-
-Possible future improvements include:
-
-- Adding user registration and login.
-- Integrating an online payment system.
-- Supporting more advanced book searching and filtering.
-- Improving the user interface.
-- Adding more detailed order history and management.
-- Improving failure recovery and transaction handling between services.
-
-## 8. How to Run the Project
-
-Follow these steps to run Bazar.com:
-
-1. Install Docker Desktop and make sure it is running.
-2. Install Python on the host machine.
-3. Open a terminal in the project root directory.
-4. Install the client dependency:
-
-   `pip install requests`
-
-5. Build and start the services:
-
-   `docker compose up --build`
-
-6. Open another terminal in the project root directory.
-7. Run the client:
-
-   `python client/client.py`
-
-8. Use the client menu to search for books, view book information, and purchase books.
+The application can then be accessed through the Frontend at `http://localhost:5000`.
 
 To stop the services, run:
 
-`docker compose down`
+```bash
+docker compose down
+```
 
-The Catalog and Order databases are stored in Docker named volumes, so their data remains available after stopping the services. Avoid using `docker compose down -v` if you want to preserve the stored data.
+## 9. Performance Evaluation
 
-## 9. Conclusion
+A performance test was conducted to compare Frontend response times with caching enabled and disabled.
 
-Bazar.com demonstrates how an online bookstore can be implemented using independent microservices. The Frontend, Catalog, and Order services communicate through REST APIs, while SQLite provides persistent data storage. Docker Compose makes it easier to build and run the services together. The project also demonstrates important concepts such as service communication, inventory management, and handling concurrent purchase requests.
+The test used 30 iterations for each measurement.
+
+### Experimental Results
+
+| Metric | Average Response Time |
+|---|---:|
+| Cache Hit | 17.541 ms |
+| Cache Miss | 25.445 ms |
+| Cache Disabled | 26.794 ms |
+| Cache Invalidation and Completion | 35.831 ms |
+
+The results show that cache hits provide faster responses than cache misses and requests with caching disabled.
+
+The average cache-hit response time was approximately 34.5% lower than the average response time with caching disabled.
+
+The invalidation measurement represents the combined response time of the Frontend invalidation and invalidation-completion requests.
+
+These measurements were collected in the local Docker environment and represent the tested configuration.
+
+### Performance Comparison
+
+![Performance Comparison](performance_comparison.png)
+
+
+### Purchase Performance Evaluation
+
+A separate experiment was conducted to measure the end-to-end response time of purchase operations.
+
+The test performed 30 actual purchase requests for Book ID 5 through the Frontend. Each successful request was processed by the Order service, reserved the book quantity through the Catalog service, and replicated the order to the backup Order server.
+
+### Purchase Experimental Results
+
+| Metric | Result |
+|---|---:|
+| Total Iterations | 30 |
+| Successful Purchases | 30 |
+| Failed Purchases | 0 |
+| Average Response Time | 114.81 ms |
+| Median Response Time | 95.45 ms |
+| Minimum Response Time | 66.31 ms |
+| Maximum Response Time | 427.23 ms |
+
+All 30 purchase requests completed successfully with HTTP 200 responses.
+
+The results were collected in the local Docker environment. The measured response time represents the complete purchase request from the Frontend until the response was received.
+
+The original book quantity was restored after the experiment, and synchronization between both Catalog replicas was verified.
+
+The detailed measurements are available in `purchase_performance_results.csv`.
+
+### Purchase Performance Comparison
+
+![Purchase Performance Comparison](purchase_performance_comparison.png)
+
+### Cache Consistency Test
+
+A real catalog update was performed to verify cache consistency. Book 1 was first requested through the Frontend to populate the cache. Its original price was 40. The price was then updated to 41 through the primary Catalog server. After the update, the Frontend returned fresh data, and both Catalog replicas remained synchronized. The original price was restored to 40, while the quantity remained 3.
+
+| Test Stage | Frontend | Catalog 1 | Catalog 2 |
+|---|---:|---:|---:|
+| Before update | 40 | 40 | 40 |
+| After update | 41 | 41 | 41 |
+| After restoring original price | 40 | 40 | 40 |
+
+A further performance test measured the complete catalog update process and the first Frontend read after each update. The test was repeated 30 times using alternating prices to ensure actual updates and cache invalidation.
+
+| Metric | Average (ms) | Median (ms) |
+|---|---:|---:|
+| Full Catalog Update and Cache Invalidation | 71.57 | 64.38 |
+| First Read After Update (Cache Miss) | 25.07 | 25.54 |
+
+All 30 iterations succeeded. The updated price was correctly returned by the Frontend and the second Catalog replica in every iteration. The original price and quantity were restored and verified after testing.
+
+![Cache Consistency Performance](cache_consistency_comparison.png)
+
+The results confirm that cache invalidation and replica synchronization work correctly after catalog updates. The measurements were collected in the local Docker environment.
+
+## 10. Design Trade-offs and Future Improvements
+
+### Design Trade-offs
+
+The primary-backup replication model simplifies write coordination and helps maintain consistency, but it makes the primary server a potential bottleneck and does not provide automatic failover.
+
+Synchronous replication improves consistency by waiting for the backup acknowledgment, but it increases response time and makes successful operations dependent on backup availability.
+
+The in-memory Frontend cache improves read performance, but cached data is lost when the Frontend restarts.
+
+### Possible Improvements
+
+Future extensions could include automatic primary failover, persistent retry queues for failed replication, stronger monitoring, and authentication for internal service communication. Additional stress testing under heavier workloads could also provide a better evaluation of system performance.
+
+
+## 11. Conclusion
+
+Bazar.com demonstrates the use of distributed services, primary-backup replication, caching, load balancing, and fault-tolerance mechanisms.
+
+The implementation supports replicated Catalog and Order services, protects against duplicate purchase processing, handles concurrent purchases, and recovers from temporary backup failures.
+
+The performance evaluation also demonstrates the benefit of caching for frequently requested book information.
+

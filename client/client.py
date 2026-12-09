@@ -52,7 +52,7 @@ def book_info():
             print("Error:", book.get("error", "Unknown error"))
 
     except requests.RequestException:
-        print("Frontend Server is unavailable.")
+        print("Frontend Server is unavailable.")  
 
 
 def purchase_book():
@@ -106,3 +106,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+
