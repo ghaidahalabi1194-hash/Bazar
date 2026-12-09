@@ -1,4 +1,3 @@
-
 import os
 import requests
 from threading import Lock
@@ -8,7 +7,9 @@ from cache import (
     get_cached_book,
     cache_book,
     invalidate_book,
-    complete_invalidation
+    complete_invalidation,
+    CACHE_ENABLED,
+    MAX_CACHE_SIZE
 )
 
 app = Flask(__name__)
@@ -58,7 +59,9 @@ def get_next_order():
 @app.route("/", methods=["GET"])
 def home():
     return jsonify({
-        "message": "Bazar Frontend Server is running!"
+        "message": "Bazar Frontend Server is running!",
+        "cache_enabled": CACHE_ENABLED,
+        "max_cache_size": MAX_CACHE_SIZE
     })
 
 
@@ -84,7 +87,7 @@ def search(topic):
         }), 503
 
 
-# Lookup with cache consistency protection
+# Lookup with LRU and cache consistency protection
 @app.route("/info/<int:item_number>", methods=["GET"])
 def info(item_number):
 
@@ -101,8 +104,11 @@ def info(item_number):
         print(f"CACHE HIT: Book {item_number}")
         return jsonify(cached_book), 200
 
-    # Cache miss
-    print(f"CACHE MISS: Book {item_number}")
+    # Display cache status
+    if CACHE_ENABLED:
+        print(f"CACHE MISS: Book {item_number}")
+    else:
+        print(f"CACHE DISABLED: Book {item_number}")
 
     catalog_url = get_next_catalog()
 
@@ -118,7 +124,7 @@ def info(item_number):
 
         if response.status_code == 200:
 
-            # Reject outdated responses
+            # Validate response and cache it if enabled
             accepted = cache_book(
                 item_number, book, version
             )
@@ -130,7 +136,8 @@ def info(item_number):
                     "error": "Book information changed. Please try again."
                 }), 503
 
-            print(f"Book {item_number} stored in cache")
+            if CACHE_ENABLED:
+                print(f"Book {item_number} stored in cache")
 
         return jsonify(book), response.status_code
 
@@ -190,4 +197,8 @@ def invalidate_complete(item_number):
 
 
 if __name__ == "__main__":
+
+    print(f"Cache enabled: {CACHE_ENABLED}")
+    print(f"Maximum cache capacity: {MAX_CACHE_SIZE}")
+
     app.run(host="0.0.0.0", port=5000, debug=False)
