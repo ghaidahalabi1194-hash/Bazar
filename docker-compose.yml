@@ -10,18 +10,38 @@ services:
     environment:
       - CATALOG_DB_PATH=/app/data/catalog.db
 
-  order:
+  order1:
     build: ./order
-    container_name: bazar-order
+    container_name: bazar-order1
     ports:
       - "5002:5002"
     volumes:
-      - order_data:/app/data
+      - order1_data:/app/data
     environment:
       - ORDER_DB_PATH=/app/data/orders.db
       - CATALOG_URL=http://catalog:5001
+      - IS_PRIMARY=true
+      - PORT=5002
+      - REPLICA_ORDER_URL=http://order2:5004
     depends_on:
       - catalog
+
+  order2:
+    build: ./order
+    container_name: bazar-order2
+    ports:
+      - "5004:5004"
+    volumes:
+      - order2_data:/app/data
+    environment:
+      - ORDER_DB_PATH=/app/data/orders.db
+      - CATALOG_URL=http://catalog:5001
+      - IS_PRIMARY=false
+      - PORT=5004
+      - PRIMARY_ORDER_URL=http://order1:5002
+    depends_on:
+      - catalog
+      - order1
 
   frontend:
     build: ./frontend
@@ -30,11 +50,13 @@ services:
       - "5000:5000"
     environment:
       - CATALOG_URL=http://catalog:5001
-      - ORDER_URL=http://order:5002
+      - ORDER_URL=http://order1:5002
     depends_on:
       - catalog
-      - order
+      - order1
+      - order2
 
 volumes:
   catalog_data:
-  order_data:
+  order1_data:
+  order2_data:
