@@ -157,6 +157,396 @@ and both Catalog replicas remained synchronized.
 
 --------------------------------------------------
 
+
+==================================================
+Additional Tests - Catalog Replication and Frontend Caching
+Test Date: December 10, 2026
+==================================================
+
+Test 12: Verify All Seven Books
+
+Method: Frontend REST API
+
+Request 1: GET /search/distributed%20systems
+
+Actual Results:
+1: How to get a good grade in DOS in 40 minutes a day
+2: RPCs for Noobs
+5: How to finish Project 3 on time
+
+Request 2: GET /search/undergraduate%20school
+
+Actual Results:
+3: Xen and the Art of Surviving Undergraduate School
+4: Cooking for the Impatient Undergrad
+6: Why theory classes are so hard.
+7: Spring in the Pioneer Valley
+
+Expected number of books: 7
+Actual number of books: 7
+
+Result: Passed - All seven books were successfully retrieved through the Frontend, including the three new books required for Lab 2.
+
+--------------------------------------------------
+
+Test 13: Round-Robin Load Balancing
+
+Method: Four consecutive search requests through the Frontend.
+
+Request: GET /search/distributed%20systems
+
+Actual Frontend Output:
+
+Search request forwarded to http://127.0.0.1:5001
+HTTP Status: 200
+
+Search request forwarded to http://127.0.0.1:5003
+HTTP Status: 200
+
+Search request forwarded to http://127.0.0.1:5001
+HTTP Status: 200
+
+Search request forwarded to http://127.0.0.1:5003
+HTTP Status: 200
+
+Result: Passed - The Frontend successfully distributed requests alternately between both Catalog replicas using round-robin load balancing.
+
+--------------------------------------------------
+
+Test 14: Cache Hit and Cache Miss
+
+Method: Three consecutive lookup requests for Book 1.
+
+Request: GET /info/1
+
+Actual Frontend Output:
+
+CACHE MISS: Book 1
+Info request forwarded to http://127.0.0.1:5001
+Current cache: [1]
+Book 1 stored in cache
+HTTP Status: 200
+
+CACHE HIT: Book 1
+HTTP Status: 200
+
+CACHE HIT: Book 1
+HTTP Status: 200
+
+Result: Passed - The first lookup retrieved book information from the Catalog server and stored it in the Frontend cache. Subsequent requests retrieved the information directly from the cache without contacting the Catalog server.
+
+--------------------------------------------------
+
+Test 15: LRU Eviction and Cache Capacity
+
+Cache Capacity: 3 books
+Initial Cache: [1]
+
+Actual Frontend Output:
+
+CACHE MISS: Book 2
+Info request forwarded to http://127.0.0.1:5003
+Current cache: [1, 2]
+Book 2 stored in cache
+
+CACHE MISS: Book 3
+Info request forwarded to http://127.0.0.1:5001
+Current cache: [1, 2, 3]
+Book 3 stored in cache
+
+CACHE HIT: Book 1
+
+CACHE MISS: Book 4
+Info request forwarded to http://127.0.0.1:5003
+LRU EVICTION: Book 2
+Current cache: [3, 1, 4]
+Book 4 stored in cache
+
+All requests returned HTTP Status 200.
+
+Result: Passed - The cache maintained its maximum capacity of three books and successfully evicted the least recently used book (Book 2) when Book 4 was inserted.
+
+--------------------------------------------------
+
+
+Test 16: Cache Invalidation and Catalog Replica Synchronization
+
+Book ID: 1
+
+Initial Values:
+Price: 40.0
+Quantity: 10
+
+Initial Frontend Output:
+CACHE HIT: Book 1
+
+Update Request:
+PUT http://localhost:5001/update/1
+
+Request Body:
+{"price":45,"quantity":15}
+
+Actual Response:
+Book updated successfully
+
+Catalog 1 Output:
+PUT /update/1 HTTP/1.1 - 200
+
+Catalog 2 Output:
+PUT /replicate/1 HTTP/1.1 - 200
+
+Actual Frontend Output:
+
+CACHE INVALIDATED: Book 1
+LOOKUPS BLOCKED: Book 1
+POST /invalidate/1 HTTP/1.1 - 200
+
+CACHE INVALIDATED: Book 1
+LOOKUPS BLOCKED: Book 1
+POST /invalidate/1 HTTP/1.1 - 200
+
+LOOKUPS UNBLOCKED: Book 1
+POST /invalidate/1/complete HTTP/1.1 - 200
+
+First Lookup After Update:
+
+CACHE MISS: Book 1
+Info request forwarded to http://127.0.0.1:5001
+Current cache: [3, 4, 1]
+Book 1 stored in cache
+
+Second Lookup After Update:
+
+CACHE HIT: Book 1
+
+Replica Synchronization Verification:
+
+Catalog 1 (Port 5001):
+Price: 45.0
+Quantity: 15
+
+Catalog 2 (Port 5003):
+Price: 45.0
+Quantity: 15
+
+Frontend (Port 5000):
+Price: 45.0
+Quantity: 15
+
+Result: Passed - Both Catalog replicas successfully synchronized their data. The Frontend invalidated the cached information and blocked lookups during the update process. The first subsequent lookup retrieved the updated information from the Catalog, while the second lookup retrieved the updated information directly from the cache. No stale data was returned in the tested requests.
+
+--------------------------------------------------
+
+Test 17: Concurrent Catalog Writes and Race Condition Prevention
+
+Book ID: 2
+Title: RPCs for Noobs
+Original Price: 50.0
+Original Quantity: 5
+
+Preparation:
+The quantity was updated to 1 to simulate two customers competing for the last available copy.
+
+Update Request:
+PUT [http://localhost:5001/update/2](http://localhost:5001/update/2)
+
+Request Body:
+{"quantity":1}
+
+Response:
+Book updated successfully
+
+Concurrent Reservation Requests:
+
+Request 1: POST [http://localhost:5001/reserve/2](http://localhost:5001/reserve/2)
+Request 2: POST [http://localhost:5003/reserve/2](http://localhost:5003/reserve/2)
+
+Both requests were launched using PowerShell Start-Job.
+
+Actual Results:
+
+Catalog 1 Result:
+Book reserved successfully
+
+Catalog 2 Result:
+{"error":"Book not found or out of stock"}
+
+Final Verification:
+
+Catalog 1:
+{
+"price": 50.0,
+"quantity": 0,
+"title": "RPCs for Noobs"
+}
+
+Catalog 2:
+{
+"price": 50.0,
+"quantity": 0,
+"title": "RPCs for Noobs"
+}
+
+Frontend:
+{
+"price": 50.0,
+"quantity": 0,
+"title": "RPCs for Noobs"
+}
+
+Result: Passed - Only one reservation succeeded, while the other was rejected because the book was out of stock. The system prevented overselling and maintained consistent stock information across both Catalog replicas and the Frontend.
+
+The primary-backup replication mechanism, write locking, and atomic database operations ensure controlled execution of write requests.
+
+----------------------------------------------------
+
+
+Test 18: Catalog Backup Failure and Manual Recovery
+
+Book ID: 1
+
+Initial Values in Both Catalog Replicas:
+Price: 40.0
+Quantity: 10
+
+Failure Simulation:
+Catalog 2 (Backup, Port 5003) was stopped manually.
+
+Update Request:
+PUT http://localhost:5001/update/1
+
+Request Body:
+{"price":55}
+
+Actual Response:
+{"error":"Replication failed"}
+
+HTTP Status: 503 - Service Unavailable
+
+Frontend Output:
+CACHE INVALIDATED: Book 1
+LOOKUPS BLOCKED: Book 1
+POST /invalidate/1 HTTP/1.1 - 200
+
+Catalog 1 Information After Failure:
+Price: 55.0
+Quantity: 10
+
+Frontend Lookup During Failure:
+GET http://localhost:5000/info/1
+
+Actual Response:
+{"error":"Book is being updated. Please try again."}
+
+Catalog 2 was restarted.
+
+Catalog 2 Information Before Recovery:
+Price: 40.0
+Quantity: 10
+
+The replicas contained inconsistent values, and restarting the backup alone did not restore consistency.
+
+Manual Recovery Request:
+POST http://localhost:5001/recover/1
+
+Actual Response:
+Book synchronized successfully
+
+Frontend Output:
+CACHE INVALIDATED: Book 1
+LOOKUPS BLOCKED: Book 1
+POST /invalidate/1 HTTP/1.1 - 200
+LOOKUPS UNBLOCKED: Book 1
+POST /invalidate/1/complete HTTP/1.1 - 200
+
+Final Verification:
+
+Catalog 1:
+{
+    "price": 55.0,
+    "quantity": 10,
+    "title": "How to get a good grade in DOS in 40 minutes a day"
+}
+
+Catalog 2:
+{
+    "price": 55.0,
+    "quantity": 10,
+    "title": "How to get a good grade in DOS in 40 minutes a day"
+}
+
+Frontend:
+{
+    "price": 55.0,
+    "quantity": 10,
+    "title": "How to get a good grade in DOS in 40 minutes a day"
+}
+
+Result: Passed - The system successfully detected replication failure, blocked affected Frontend lookups to prevent stale data, and restored replica consistency through manual recovery.
+
+The system prioritizes consistency over availability for affected book lookups during replication failures.
+
+Limitation: Recovery requires manual intervention. Automatic failover and automatic replica recovery are not implemented.
+
+------------------------------------------------------------
+
+Test 19: Cache Enabled and Disabled
+
+Purpose:
+Verify Frontend behavior with and without caching.
+
+Request: GET /info/1
+Number of Requests: 3 per mode
+
+Part A: Cache Enabled
+
+Actual Frontend Output:
+
+Cache enabled: True
+Maximum cache capacity: 3
+
+CACHE MISS: Book 1
+Info request forwarded to http://127.0.0.1:5001
+Current cache: [1]
+Book 1 stored in cache
+
+CACHE HIT: Book 1
+
+CACHE HIT: Book 1
+
+All requests returned HTTP Status 200.
+
+Total Catalog Requests: 1
+Total Cache Hits: 2
+Total Cache Misses: 1
+
+Part B: Cache Disabled
+
+Actual Frontend Output:
+
+Cache enabled: False
+Maximum cache capacity: 3
+
+CACHE DISABLED: Book 1
+Info request forwarded to http://127.0.0.1:5001
+
+CACHE DISABLED: Book 1
+Info request forwarded to http://127.0.0.1:5003
+
+CACHE DISABLED: Book 1
+Info request forwarded to http://127.0.0.1:5001
+
+All requests returned HTTP Status 200.
+
+Total Catalog Requests: 3
+Total Cache Hits: 0
+
+Result: Passed - When caching was enabled, repeated lookup requests were served directly from the Frontend cache. When caching was disabled, every lookup request was forwarded to a Catalog replica using round-robin load balancing.
+
+Caching reduced backend requests from 3 to 1, representing a 66.7% reduction in Catalog requests for this test.
+
+--------------------------------------------------
+
 Additional test results are documented in:
 - performance_results.csv
 - performance_comparison.png
@@ -164,3 +554,46 @@ Additional test results are documented in:
 - purchase_performance_comparison.png
 
 ===== End of Additional Tests =====
+
+
+Test Environment:
+
+- Five servers running locally.
+- Two Catalog replicas and two Order replicas.
+- Book ID: 5.
+- Initial quantity for each experiment: 30.
+- Number of purchase requests per experiment: 30.
+
+Results with caching enabled:
+
+Successful purchases: 30/30
+Average response time: 2217.96 ms
+Median: 2205.03 ms
+Minimum: 2136.60 ms
+Maximum: 2370.11 ms
+
+Results with caching disabled:
+
+Successful purchases: 30/30
+Average response time: 2200.77 ms
+Median: 2199.57 ms
+Minimum: 2119.01 ms
+Maximum: 2321.36 ms
+
+Conclusion:
+
+All 60 purchase requests returned HTTP status 200.
+
+Caching enabled resulted in approximately 0.78% higher average purchase latency. The small difference is consistent with the system design, since purchase operations require backend communication, database updates, replication, and cache consistency coordination rather than cached lookup results.
+
+Both experiments were conducted using locally running Python servers.
+
+Generated measurement files:
+
+- docs/purchase_performance_on.csv
+- docs/purchase_performance_off.csv
+- docs/purchase_cache_comparison.png
+
+After testing, book 5 was restored to its original quantity of 10 and price of 45. Both Catalog replicas returned identical values.
+
+Result: PASSED
