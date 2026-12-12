@@ -30,30 +30,57 @@ Each replica uses its own database volume to maintain independent persistent dat
 
 ## 3. Catalog Replication
 
-The Catalog service uses a primary-backup replication model.
+## 3. Catalog Replication
+
+The Catalog service uses a primary-backup replication model with synchronous replication.
 
 - Catalog Server 1 acts as the primary replica.
 - Catalog Server 2 acts as the backup replica.
-- Write operations are handled by the primary replica.
-- The primary invalidates the relevant Frontend cache entry before updating catalog data.
-- After the update, the primary replicates the change to the backup.
-- Once replication is completed, the Frontend cache invalidation process is completed.
-- If the backup receives a write request, it forwards the request to the primary.
+- Read requests can be handled by either replica.
+- Write operations are handled exclusively by the primary replica.
+- Write requests received by the backup are forwarded to the primary.
 
-This design keeps the catalog replicas synchronized and helps prevent stale cached information from being returned.
+The primary uses a write lock (`WRITE_LOCK`) to serialize concurrent write operations and prevent race conditions.
+
+Before modifying catalog data, the primary sends an invalidation request to the Frontend to remove the affected cache entry and temporarily block lookups for that book.
+
+After updating its local database, the primary synchronously replicates the updated price and quantity to the backup. The backup also sends an invalidation request before modifying its database.
+
+Once both replicas are synchronized, the primary notifies the Frontend to unblock lookups.
+
+Book reservations use atomic SQL operations that decrement the available quantity only when it is greater than zero. This prevents overselling when multiple customers attempt to purchase the same book concurrently.
+
+This design maintains replica consistency and protects the Frontend from returning stale cached information during catalog updates.
 
 ## 4. Frontend Caching and Load Balancing
 
-The Frontend communicates with the available Catalog and Order replicas.
+## 4. Frontend Caching and Load Balancing
 
-It uses round-robin selection to distribute requests between the configured replicas.
+The Frontend uses round-robin load balancing to distribute requests between the Catalog and Order replicas. Separate counters are maintained for each service, and locks protect these counters during concurrent requests.
 
-The Frontend also implements an LRU cache for read operations.
+The Frontend implements an in-memory Least Recently Used (LRU) cache with a maximum capacity of three books.
 
-- Frequently accessed book information can be served from the cache.
-- Cache entries are invalidated when catalog data changes.
-- The cache uses invalidation protection to prevent stale data from being returned during updates.
-- Caching is applied to read operations, not purchase operations.
+- A cache hit returns book information directly from the Frontend without contacting a Catalog replica.
+- A cache miss forwards the request to a Catalog replica and stores the returned information in the cache.
+- When the cache is full, the least recently accessed book is evicted.
+- Accessing an existing cached book marks it as the most recently used entry.
+
+Caching is applied only to book information lookup requests. Search and purchase requests are forwarded to the corresponding backend services.
+
+### Cache Consistency
+
+The system uses a server-push invalidation mechanism. Both Catalog replicas send invalidation requests before modifying their local databases.
+
+The Frontend provides two internal REST endpoints:
+
+- POST /invalidate/{item_number}: Removes the affected cache entry and blocks lookups for that book.
+- POST /invalidate/{item_number}/complete: Unblocks lookups after successful replica synchronization.
+
+The cache also maintains per-book version numbers to prevent outdated responses from concurrent, in-flight lookup requests from being inserted into the cache after invalidation.
+
+Caching can be enabled or disabled using the CACHE_ENABLED environment variable. When caching is disabled, every lookup is forwarded to a Catalog replica, while invalidation coordination remains active.
+
+Both caching modes, round-robin load balancing, cache hits and misses, and LRU eviction were successfully tested.
 
 ## 5. Order Replication
 
@@ -91,6 +118,24 @@ When Order Server 2 is unavailable:
 
 This behavior was tested by stopping the backup Order container, submitting a purchase, restarting the backup, and retrying the same request.
 
+### Catalog Failure and Recovery
+
+When the backup Catalog replica becomes unavailable during a write operation, the primary detects the replication failure and returns HTTP 503 (Service Unavailable).
+
+The affected book is marked as unsynchronized, and its Frontend lookups remain blocked to prevent inconsistent or stale information from being returned.
+
+After the backup becomes available again, the administrator can initiate manual recovery using:
+
+POST /recover/{item_number}
+
+The primary sends its current book information to the backup. After successful synchronization, the unsynchronized status is cleared, and the Frontend is notified to unblock lookups.
+
+This mechanism was tested by stopping Catalog Server 2 and updating the price of Book 1 from 40 to 55. The primary returned a replication failure, and the Frontend rejected subsequent lookups.
+
+After restarting the backup and executing the recovery request, both Catalog replicas and the Frontend returned the updated price of 55. The original price was restored after testing.
+
+This design prioritizes consistency over availability for affected book lookups during replication failures. Recovery requires manual intervention, and automatic failover is not implemented.
+
 ## 7. Concurrent Purchase Handling
 
 The system was tested with simultaneous purchase requests sent through the two Order replicas.
@@ -100,6 +145,20 @@ Both requests were processed successfully without overselling.
 During the test, the available quantity changed from 7 to 5, and both orders were stored in both Order databases.
 
 This confirms that the system handled concurrent purchases while maintaining order replication and stock consistency.
+
+### Concurrent Catalog Write Handling
+
+The Catalog primary uses a write lock to serialize concurrent write operations. Write requests received by the backup are forwarded to the primary, ensuring that all writes are coordinated by the same lock.
+
+Book reservations also use atomic SQL operations that decrement the available quantity only when it is greater than zero.
+
+To test concurrency control, the quantity of Book 2 was set to one. Two reservation requests were launched concurrently through different Catalog replicas.
+
+The first reservation succeeded, while the second was rejected because the book was out of stock.
+
+Both Catalog replicas and the Frontend subsequently returned a quantity of zero.
+
+This test demonstrates that the system prevents overselling and maintains consistent stock information when competing reservation requests are submitted.
 
 ## 8. Docker Deployment
 
@@ -173,6 +232,34 @@ A separate experiment was conducted to measure the end-to-end response time of p
 
 The test performed 30 actual purchase requests for Book ID 5 through the Frontend. Each successful request was processed by the Order service, reserved the book quantity through the Catalog service, and replicated the order to the backup Order server.
 
+### Purchase Performance With and Without Caching
+
+An additional experiment was conducted to evaluate the effect of frontend caching on purchase response time. All five servers were running locally, and 30 purchase requests were issued for book ID 5 in each caching mode. The initial stock quantity was set to 30 before each experiment.
+
+| Measurement | Caching Enabled | Caching Disabled |
+|---|---:|---:|
+| Successful purchases | 30/30 | 30/30 |
+| Average response time | 2217.96 ms | 2200.77 ms |
+| Median response time | 2205.03 ms | 2199.57 ms |
+| Minimum response time | 2136.60 ms | 2119.01 ms |
+| Maximum response time | 2370.11 ms | 2321.36 ms |
+
+![Purchase Performance With and Without Caching](purchase_cache_comparison.png)
+
+The results show that caching had little effect on purchase performance. The average response time was approximately 0.78% higher with caching enabled.
+
+Unlike lookup operations, purchase operations cannot be served directly from the cache because they require stock updates, order creation, replication, and cache consistency coordination.
+
+Therefore, frontend caching primarily improves read performance rather than write performance.
+
+All 60 purchase requests completed successfully. After the experiments, the original stock quantity was restored, and both Catalog replicas returned identical book information.
+
+The detailed measurement results are available in:
+
+- `purchase_performance_on.csv`
+- `purchase_performance_off.csv`
+- `purchase_cache_comparison.png`
+
 ### Purchase Experimental Results
 
 | Metric | Result |
@@ -230,9 +317,28 @@ Synchronous replication improves consistency by waiting for the backup acknowled
 
 The in-memory Frontend cache improves read performance, but cached data is lost when the Frontend restarts.
 
+The write lock prevents conflicting Catalog updates but limits write parallelism because write operations are serialized.
+
+The limited cache capacity reduces memory consumption, while the LRU policy retains recently accessed books. However, frequent access to more books than the cache capacity may cause repeated cache misses and evictions.
+
+Server-push invalidation improves cache consistency but introduces additional REST communication overhead during write operations.
+
+Blocking affected lookups during replication failures prevents stale information from being returned but temporarily reduces availability.
+
+The Catalog recovery mechanism relies on in-memory tracking of unsynchronized books and does not provide durable recovery tracking across primary server restarts.
+
 ### Possible Improvements
 
 Future extensions could include automatic primary failover, persistent retry queues for failed replication, stronger monitoring, and authentication for internal service communication. Additional stress testing under heavier workloads could also provide a better evaluation of system performance.
+
+Additional future improvements include:
+
+- Automatic Catalog replica recovery and synchronization.
+- Persistent tracking of incomplete replication operations.
+- Configurable cache capacity based on workload requirements.
+- Avoiding unnecessary cache invalidation and replication when an update does not change existing values.
+- Idempotent Catalog reservation and release operations to prevent duplicate stock modifications during retries.
+- More extensive concurrency, failure recovery, and scalability testing.
 
 
 ## 11. Conclusion

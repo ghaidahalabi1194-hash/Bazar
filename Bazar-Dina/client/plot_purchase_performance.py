@@ -1,43 +1,57 @@
 ﻿import csv
 import os
+import statistics
 import matplotlib.pyplot as plt
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CSV_FILE = os.path.join(BASE_DIR, "docs", "purchase_performance_results.csv")
-OUTPUT_FILE = os.path.join(BASE_DIR, "docs", "purchase_performance_comparison.png")
+DOCS_DIR = os.path.join(BASE_DIR, "docs")
 
-iterations = []
-times = []
+averages = []
 
-with open(CSV_FILE, newline="") as file:
-    reader = csv.DictReader(file)
-    for row in reader:
-        if row["success"].lower() == "true":
-            iterations.append(int(row["iteration"]))
-            times.append(float(row["response_time_ms"]))
+for mode in ["on", "off"]:
+    csv_file = os.path.join(
+        DOCS_DIR,
+        f"purchase_performance_{mode}.csv"
+    )
 
-if not times:
-    raise ValueError("No successful purchase measurements found.")
+    times = []
 
-average = sum(times) / len(times)
+    with open(csv_file, newline="") as file:
+        reader = csv.DictReader(file)
 
-plt.figure(figsize=(12, 6))
-plt.bar(iterations, times, label="Purchase Response Time")
-plt.axhline(
-    average,
-    linestyle="--",
-    label=f"Average: {average:.2f} ms"
+        for row in reader:
+            if row["success"].lower() == "true":
+                times.append(float(row["response_time_ms"]))
+
+    if len(times) != 30:
+        raise ValueError(f"Expected 30 successful purchases for mode {mode}")
+
+    average = statistics.mean(times)
+    averages.append(average)
+
+    print(f"Caching {mode}: {average:.2f} ms")
+
+plt.figure(figsize=(8, 5))
+
+bars = plt.bar(
+    ["Caching Enabled", "Caching Disabled"],
+    averages,
+    color=["steelblue", "orange"]
 )
 
-plt.title("Purchase Performance - 30 Iterations")
-plt.xlabel("Purchase Iteration")
+plt.bar_label(bars, fmt="%.2f ms", padding=3)
+plt.title("Average Purchase Response Time")
 plt.ylabel("Response Time (ms)")
-plt.xticks(iterations)
-plt.legend()
+plt.ylim(0, max(averages) * 1.2)
 plt.grid(axis="y", alpha=0.3)
 plt.tight_layout()
 
-plt.savefig(OUTPUT_FILE, dpi=300)
+output_file = os.path.join(
+    DOCS_DIR,
+    "purchase_cache_comparison.png"
+)
+
+plt.savefig(output_file, dpi=300)
 plt.close()
 
-print(f"Chart saved to: {OUTPUT_FILE}")
+print(f"Chart saved to: {output_file}")
