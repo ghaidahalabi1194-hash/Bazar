@@ -1,6 +1,6 @@
 
 import requests
-
+import uuid
 FRONTEND_URL = "http://127.0.0.1:5000"
 
 
@@ -55,6 +55,7 @@ def book_info():
         print("Frontend Server is unavailable.")  
 
 
+
 def purchase_book():
     item_number = input("Enter book ID to purchase: ")
 
@@ -62,24 +63,41 @@ def purchase_book():
         print("Invalid book ID. Please enter a number.")
         return
 
-    try:
-        response = requests.post(
-            f"{FRONTEND_URL}/purchase/{item_number}",
-            timeout=15
-        )
+    # Generate one unique key for this purchase operation
+    idempotency_key = str(uuid.uuid4())
 
-        result = response.json()
+    while True:
+        try:
+            response = requests.post(
+                f"{FRONTEND_URL}/purchase/{item_number}",
+                headers={"Idempotency-Key": idempotency_key},
+                timeout=15
+            )
 
-        if response.status_code == 200:
-          print(result["message"])
-        else:
-            print("Purchase failed:", result.get("error", result))
+            result = response.json()
 
-    except requests.RequestException:
-        print("Frontend Server is unavailable.")
+            if response.status_code == 200:
+                print(result["message"])
+                break
+            else:
+                print("Purchase failed:", result.get("error", result))
 
+                retry = input(
+                    "Retry the same purchase? (y/n): "
+                ).lower()
 
+                if retry != "y":
+                    break
 
+        except requests.RequestException:
+            print("Frontend Server is unavailable.")
+
+            retry = input(
+                "Retry the same purchase? (y/n): "
+            ).lower()
+
+            if retry != "y":
+                break
 
 def main():
     while True:

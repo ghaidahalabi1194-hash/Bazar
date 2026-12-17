@@ -1,0 +1,699 @@
+﻿
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAZAR | Online Book Store</title>
+
+<style>
+:root {
+    --beige: #F7F1E8;
+    --light-beige: #FBF8F3;
+    --card: #FFFEFC;
+    --burgundy: #702B3A;
+    --dark-burgundy: #54202D;
+    --soft-burgundy: #A66A75;
+    --text: #49383A;
+    --muted: #897779;
+    --border: #E9DDD5;
+    --green: #23865B;
+    --red: #C0392B;
+}
+
+* {
+    box-sizing: border-box;
+    font-family: "Segoe UI", Arial, sans-serif;
+}
+
+body {
+    margin: 0;
+    background: var(--beige);
+    color: var(--text);
+}
+
+/* Header */
+header {
+    background: var(--light-beige);
+    padding: 22px 8%;
+    border-bottom: 1px solid var(--border);
+}
+
+.nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 15px;
+}
+
+.logo {
+    color: var(--burgundy);
+    font-family: Georgia, serif;
+    font-size: 35px;
+    font-weight: bold;
+    letter-spacing: 6px;
+}
+
+.logo span {
+    display: block;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 9px;
+    letter-spacing: 4px;
+    color: var(--soft-burgundy);
+    font-weight: 600;
+    margin-top: 3px;
+}
+
+.nav > span {
+    color: var(--muted);
+    font-size: 14px;
+    letter-spacing: 0.5px;
+}
+
+/* Hero */
+.hero {
+    padding: 65px 8%;
+    background: linear-gradient(120deg, #F0E3D8, #FBF8F3);
+    border-bottom: 1px solid var(--border);
+}
+
+.hero h1 {
+    font-family: Georgia, serif;
+    font-size: clamp(32px, 5vw, 48px);
+    color: var(--burgundy);
+    margin: 0 0 14px;
+}
+
+.hero p {
+    color: var(--muted);
+    font-size: 17px;
+    max-width: 550px;
+    line-height: 1.8;
+}
+
+/* Main */
+main {
+    max-width: 1200px;
+    margin: 40px auto;
+    padding: 0 22px;
+}
+
+/* System Status */
+.system-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.system-heading h2 {
+    color: var(--burgundy);
+    font-family: Georgia, serif;
+    margin: 0;
+    font-size: 25px;
+}
+
+.status {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+    margin-bottom: 40px;
+}
+
+.status-item {
+    background: var(--card);
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 14px #702b3a0a;
+}
+
+.status-item strong {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+}
+
+.status-item span {
+    font-weight: 700;
+}
+
+.status-item small {
+    display: block;
+    color: var(--muted);
+    margin-top: 8px;
+}
+
+.server-state.online {
+    color: var(--green);
+}
+
+.server-state.offline {
+    color: var(--red);
+}
+
+.server-state.checking {
+    color: var(--muted);
+}
+
+/* Collection */
+.section-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin-bottom: 22px;
+}
+
+.section-title h2 {
+    color: var(--burgundy);
+    font-family: Georgia, serif;
+    margin: 0;
+    font-size: 28px;
+}
+
+/* Search */
+.search {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 28px;
+}
+
+input {
+    flex: 1;
+    min-width: 0;
+    padding: 14px 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    outline: none;
+    font-size: 14px;
+    color: var(--text);
+}
+
+input:focus {
+    border-color: var(--soft-burgundy);
+    box-shadow: 0 0 0 3px #702b3a14;
+}
+
+input::placeholder {
+    color: #AA9998;
+}
+
+/* Buttons */
+button {
+    background: var(--burgundy);
+    color: white;
+    border: none;
+    padding: 13px 21px;
+    border-radius: 9px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: 0.2s;
+}
+
+button:hover {
+    background: var(--dark-burgundy);
+    transform: translateY(-1px);
+}
+
+button:disabled {
+    background: #BBA9AA;
+    cursor: not-allowed;
+    transform: none;
+}
+
+/* Books */
+.books {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+    gap: 22px;
+}
+
+.book {
+    background: var(--card);
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    box-shadow: 0 5px 18px #702b3a0c;
+    transition: 0.25s;
+}
+
+.book:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 28px #702b3a18;
+}
+
+.book-image {
+    height: 230px;
+    background: #F0E8DF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.book-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: 12px;
+}
+
+.book-content {
+    padding: 18px;
+}
+
+.book h3 {
+    color: var(--burgundy);
+    font-family: Georgia, serif;
+    font-size: 17px;
+    line-height: 1.5;
+    min-height: 50px;
+    margin: 0 0 12px;
+}
+
+.book-info {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 10px 0;
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.price {
+    color: var(--burgundy);
+    font-size: 19px;
+    font-weight: 800;
+}
+
+.book button {
+    width: 100%;
+    margin-top: 12px;
+}
+
+/* Messages */
+#message {
+    margin: 25px 0;
+    padding: 14px;
+    border-radius: 9px;
+    font-weight: 600;
+}
+
+/* Footer */
+footer {
+    margin-top: 60px;
+    background: var(--dark-burgundy);
+    color: #F7EDE7;
+    text-align: center;
+    padding: 27px;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+}
+
+@media (max-width: 550px) {
+    .search {
+        flex-wrap: wrap;
+    }
+
+    .search input {
+        flex-basis: 100%;
+    }
+
+    .search button {
+        flex: 1;
+    }
+
+    .logo {
+        font-size: 30px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <div class="nav">
+        <div class="logo">
+            BAZAR
+            <span>BOOKS • DISCOVER • ENJOY</span>
+        </div>
+        <span>Distributed Book Store System</span>
+    </div>
+</header>
+
+<section class="hero">
+    <h1>Discover Your Next Book</h1>
+    <p>
+        Explore our collection of books, check availability,
+        and enjoy a simple and reliable shopping experience.
+    </p>
+</section>
+
+<main>
+
+    <!-- System Status -->
+    <section>
+        <div class="system-heading">
+            <h2>System Status</h2>
+            <button onclick="loadSystemStatus()">Refresh Status</button>
+        </div>
+
+        <div class="status">
+
+            <div class="status-item">
+                <strong>Frontend Server</strong>
+                <span class="server-state online">● Online</span>
+                <small>Port 5000</small>
+            </div>
+
+            <div class="status-item">
+                <strong>Catalog 1 · Primary</strong>
+                <span id="catalog1Status" class="server-state checking">● Checking...</span>
+                <small>Port 5001</small>
+            </div>
+
+            <div class="status-item">
+                <strong>Catalog 2 · Backup</strong>
+                <span id="catalog2Status" class="server-state checking">● Checking...</span>
+                <small>Port 5003</small>
+            </div>
+
+            <div class="status-item">
+                <strong>Order 1 · Primary</strong>
+                <span id="order1Status" class="server-state checking">● Checking...</span>
+                <small>Port 5002</small>
+            </div>
+
+            <div class="status-item">
+                <strong>Order 2 · Backup</strong>
+                <span id="order2Status" class="server-state checking">● Checking...</span>
+                <small>Port 5004</small>
+            </div>
+
+            <div class="status-item">
+                <strong>Cache Status</strong>
+                <span id="cacheStatus">Checking...</span>
+                <small>LRU Cache</small>
+            </div>
+
+        </div>
+    </section>
+
+    <!-- Book Collection -->
+    <section>
+        <div class="section-title">
+            <h2>Our Book Collection</h2>
+        </div>
+
+        <div class="search">
+            <input id="searchInput"
+                   placeholder="Search by category...">
+
+            <button onclick="searchBooks()">Search</button>
+            <button onclick="loadBooks()">Show All</button>
+        </div>
+
+        <div class="books" id="booksContainer"></div>
+
+        <p id="message"></p>
+    </section>
+
+</main>
+
+<footer>
+    BAZAR Distributed Systems Project | 2026
+</footer>
+
+<script>
+const categories = [
+    "distributed systems",
+    "undergraduate school"
+];
+
+// Illustrative book cover images
+const bookImages = {
+    1: "https://www.oreilly.com/api/v2/epubs/urn%3Aorm%3Abook%3A9781284275087/files/images/9781284275131_FChigh.jpg",
+    2: "https://www.mheducation.com/cover-images/Webp_400-wide/MKTSP-BLC01M07.webp",
+    3: "https://images.unsplash.com/photo-1532543307581-8b01a7ff954f?auto=format&fit=crop&w=700&q=85",
+    4: "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=700&q=85",
+    5: "https://rezised-images.knhbt.cz/1920x1920/83380199.jpg",
+    6: "https://mediapsychology101.com/wp-content/uploads/2017/12/trade-in-used-textbooks-and-get-up-to-80-of-their-value-in-an-amazon-gift-card.jpg",
+    7: "https://images.unsplash.com/photo-1532543307581-8b01a7ff954f?auto=format&fit=crop&w=700&q=85"
+};
+
+const fallbackImage =
+    "https://images.unsplash.com/photo-1532543307581-8b01a7ff954f?auto=format&fit=crop&w=700&q=85";
+
+// Load cache status
+async function loadStatus() {
+    try {
+        const response = await fetch("/status");
+
+        if (!response.ok) throw new Error();
+
+        const data = await response.json();
+
+        document.getElementById("cacheStatus").textContent =
+            data.cache_enabled ? "Enabled" : "Disabled";
+
+    } catch {
+        document.getElementById("cacheStatus").textContent =
+            "Unavailable";
+    }
+}
+
+// Load actual server statuses
+async function loadSystemStatus() {
+
+    const servers = [
+        "catalog1",
+        "catalog2",
+        "order1",
+        "order2"
+    ];
+
+    servers.forEach(server => {
+        const element = document.getElementById(server + "Status");
+
+        element.textContent = "● Checking...";
+        element.className = "server-state checking";
+    });
+
+    try {
+        const response = await fetch("/system-status");
+
+        if (!response.ok) throw new Error();
+
+        const data = await response.json();
+
+        servers.forEach(server => {
+            const element = document.getElementById(server + "Status");
+
+            if (data[server]) {
+                element.textContent = "● Online";
+                element.className = "server-state online";
+            } else {
+                element.textContent = "● Offline";
+                element.className = "server-state offline";
+            }
+        });
+
+    } catch {
+        servers.forEach(server => {
+            const element = document.getElementById(server + "Status");
+
+            element.textContent = "● Unavailable";
+            element.className = "server-state offline";
+        });
+    }
+}
+
+// Load all books
+async function loadBooks() {
+    const container = document.getElementById("booksContainer");
+    container.innerHTML = "Loading books...";
+
+    try {
+        const results = await Promise.all(
+            categories.map(async category => {
+                const response = await fetch(
+                    `/search/${encodeURIComponent(category)}`
+                );
+
+                if (!response.ok) throw new Error();
+
+                return response.json();
+            })
+        );
+
+        const books = results.flat();
+        container.innerHTML = "";
+
+        for (const book of books) {
+            await displayBook(book.id);
+        }
+
+        if (books.length === 0) {
+            container.textContent = "No books found.";
+        }
+
+    } catch {
+        container.textContent =
+            "Unable to load books. Please try again.";
+    }
+}
+
+// Display one book
+async function displayBook(id) {
+    const response = await fetch(`/info/${id}`);
+
+    if (!response.ok) return;
+
+    const book = await response.json();
+
+    const card = document.createElement("article");
+    card.className = "book";
+
+    const imageBox = document.createElement("div");
+    imageBox.className = "book-image";
+
+    const image = document.createElement("img");
+    image.src = bookImages[id] || fallbackImage;
+    image.alt = book.title;
+    image.loading = "lazy";
+
+    image.onerror = () => {
+        image.onerror = null;
+        image.src = fallbackImage;
+    };
+
+    imageBox.appendChild(image);
+
+    const content = document.createElement("div");
+    content.className = "book-content";
+
+    const title = document.createElement("h3");
+    title.textContent = book.title;
+
+    const price = document.createElement("div");
+    price.className = "book-info";
+    price.innerHTML = `<span>Price</span>`;
+
+    const priceValue = document.createElement("span");
+    priceValue.className = "price";
+    priceValue.textContent = book.price;
+
+    price.appendChild(priceValue);
+
+    const quantity = document.createElement("div");
+    quantity.className = "book-info";
+    quantity.textContent = `Available: ${book.quantity}`;
+
+    const button = document.createElement("button");
+    button.textContent = book.quantity > 0 ? "Buy Now" : "Out of Stock";
+    button.disabled = book.quantity <= 0;
+    button.onclick = () => purchaseBook(id);
+
+    content.append(title, price, quantity, button);
+    card.append(imageBox, content);
+
+    document.getElementById("booksContainer").appendChild(card);
+}
+
+// Search books by category
+async function searchBooks() {
+    const topic = document.getElementById("searchInput")
+        .value.trim().toLowerCase();
+
+    if (!topic) {
+        loadBooks();
+        return;
+    }
+
+    if (!categories.includes(topic)) {
+        document.getElementById("booksContainer").textContent =
+            "Please enter a valid category: distributed systems or undergraduate school.";
+        return;
+    }
+
+    const container = document.getElementById("booksContainer");
+    container.innerHTML = "Searching...";
+
+    try {
+        const response = await fetch(
+            `/search/${encodeURIComponent(topic)}`
+        );
+
+        if (!response.ok) throw new Error();
+
+        const books = await response.json();
+        container.innerHTML = "";
+
+        for (const book of books) {
+            await displayBook(book.id);
+        }
+
+        if (books.length === 0) {
+            container.textContent = "No books found.";
+        }
+
+    } catch {
+        container.textContent = "Search failed.";
+    }
+}
+
+// Purchase a book
+async function purchaseBook(id) {
+    const message = document.getElementById("message");
+    message.textContent = "Processing your order...";
+
+    try {
+        const response = await fetch(`/purchase/${id}`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Idempotency-Key": crypto.randomUUID()
+            }
+        });
+
+        const result = await response.json();
+
+        if (response.ok) {
+            message.textContent = "✓ Order completed successfully!";
+            message.style.color = "#23865b";
+        } else {
+            message.textContent =
+                result.error || result.message || "Purchase failed.";
+            message.style.color = "#c0392b";
+        }
+
+        await loadBooks();
+
+    } catch {
+        message.textContent = "Unable to connect to the server.";
+        message.style.color = "#c0392b";
+    }
+}
+
+// Initial loading
+loadStatus();
+loadSystemStatus();
+loadBooks();
+
+// Refresh server status every 10 seconds
+setInterval(loadSystemStatus, 10000);
+
+</script>
+
+</body>
+</html>

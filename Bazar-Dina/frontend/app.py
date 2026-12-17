@@ -1,8 +1,7 @@
-import os
+﻿import os
 import requests
 from threading import Lock
-from flask import Flask, jsonify
-
+from flask import Flask, jsonify, request, render_template
 from cache import (
     get_cached_book,
     cache_book,
@@ -14,7 +13,40 @@ from cache import (
 
 app = Flask(__name__)
 
+@app.route('/', methods=['GET'])
+def home():
+    return render_template('index.html')
 
+@app.route('/status', methods=['GET'])
+def status():
+    return jsonify({'cache_enabled': CACHE_ENABLED, 'max_cache_size': MAX_CACHE_SIZE})
+
+@app.route('/system-status', methods=['GET'])
+def system_status():
+
+    servers = {
+        "frontend": True,
+        "catalog1": False,
+        "catalog2": False,
+        "order1": False,
+        "order2": False
+    }
+
+    server_urls = {
+        "catalog1": CATALOG_URLS[0],
+        "catalog2": CATALOG_URLS[1],
+        "order1": ORDER_URLS[0],
+        "order2": ORDER_URLS[1]
+    }
+
+    for server, url in server_urls.items():
+        try:
+            response = requests.get(url, timeout=2)
+            servers[server] = response.status_code < 500
+        except requests.RequestException:
+            servers[server] = False
+
+    return jsonify(servers)
 # Catalog replica addresses
 CATALOG_URLS = [
     os.getenv("CATALOG_URL", "http://127.0.0.1:5001"),
@@ -54,15 +86,6 @@ def get_next_order():
         url = ORDER_URLS[order_index]
         order_index = (order_index + 1) % len(ORDER_URLS)
         return url
-
-
-@app.route("/", methods=["GET"])
-def home():
-    return jsonify({
-        "message": "Bazar Frontend Server is running!",
-        "cache_enabled": CACHE_ENABLED,
-        "max_cache_size": MAX_CACHE_SIZE
-    })
 
 
 # Forward search requests
@@ -147,17 +170,22 @@ def info(item_number):
         }), 503
 
 
+
 # Forward purchase requests
 @app.route("/purchase/<int:item_number>", methods=["POST"])
 def purchase(item_number):
 
     order_url = get_next_order()
 
+    # Get the idempotency key from the Client
+    idempotency_key = request.headers.get("Idempotency-Key")
+
     print(f"Purchase request forwarded to {order_url}")
 
     try:
         response = requests.post(
             f"{order_url}/purchase/{item_number}",
+            headers={"Idempotency-Key": idempotency_key} if idempotency_key else {},
             timeout=30
         )
 
@@ -202,3 +230,5 @@ if __name__ == "__main__":
     print(f"Maximum cache capacity: {MAX_CACHE_SIZE}")
 
     app.run(host="0.0.0.0", port=5000, debug=False)
+
+

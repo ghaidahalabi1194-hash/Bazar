@@ -73,6 +73,7 @@ services:
     ports:
       - "5000:5000"
     environment:
+      - CACHE_ENABLED=false
       - CATALOG_URL=http://catalog1:5001
       - CATALOG_BACKUP_URL=http://catalog2:5003
       - ORDER_URL=http://order1:5002

@@ -597,3 +597,110 @@ Generated measurement files:
 After testing, book 5 was restored to its original quantity of 10 and price of 45. Both Catalog replicas returned identical values.
 
 Result: PASSED
+
+
+========================================
+Test 20: End-to-End Idempotency-Key Test
+========================================
+
+Objective:
+Verify that the Idempotency-Key is correctly forwarded
+from the Frontend to the Order Server and prevents
+duplicate purchases.
+
+Test Steps:
+1. Send a purchase request for Book 5 through the Frontend
+   using Idempotency-Key:
+   test-idempotency-2026-001
+
+2. Repeat the same purchase request using the same key.
+
+3. Check the book quantity through the Frontend.
+
+4. Check both Order 1 and Order 2 databases for the order.
+
+Results:
+- First purchase request succeeded.
+- Repeated request returned the existing order result.
+- Book quantity decreased from 10 to 9 only once.
+- Order 1 contains exactly one record for this key.
+- Order 2 contains exactly one record for this key.
+- Both Order replicas contain the same order.
+
+Conclusion:
+PASS - Idempotency-Key forwarding and duplicate purchase
+prevention were successfully verified through the Frontend
+and both Order replicas.
+
+
+
+ 
+---
+
+## Additional Tests - December 17, 2026
+
+### Test 21: Order Idempotency Verification
+
+Book ID: 5
+
+Idempotency-Key: demo-idempotency-001
+
+Two purchase requests were sent directly to the Primary Order Server using the same idempotency key.
+
+Results:
+- First request successfully created the order.
+- Second request returned: Order synchronized successfully.
+- Book quantity decreased from 70 to 69 only once.
+- Order1 database contained exactly one record.
+- Order2 database contained exactly one record.
+
+Result: Passed - Duplicate purchase execution was prevented.
+
+---
+
+### Test 22: Concurrent Order Purchases
+
+Book ID: 5
+
+Initial quantity: 69
+
+Number of simultaneous purchase requests: 5
+
+Each request used a different Idempotency-Key.
+
+Results:
+- All five purchase requests succeeded.
+- Final book quantity: 64.
+- Order1 contained all five orders, each exactly once.
+- Order2 contained all five orders, each exactly once.
+
+Result: Passed - All concurrent purchases were processed correctly without duplicate orders or incorrect stock deductions.
+
+---
+
+### Test 23: Order Backup Failure and Recovery
+
+Book ID: 5
+
+Idempotency-Key: fault-test-001
+
+Failure Simulation:
+- Order2 was stopped.
+- A purchase request was sent directly to Order1.
+- The request returned HTTP 503.
+- The order was successfully saved in the Order1 database.
+- The order was not initially present in Order2.
+
+Recovery:
+- Order2 was restarted.
+- The same purchase request was retried using the original idempotency key.
+- The existing order was successfully synchronized.
+
+Final Verification:
+- Book quantity decreased from 64 to 63 only once.
+- Order1 contained exactly one record.
+- Order2 contained exactly one record.
+
+Result: Passed - The system preserved the order during backup failure and successfully recovered replication after retrying the request.
+
+Note: Replication recovery required an explicit retry; it did not occur automatically upon restarting the backup server.
